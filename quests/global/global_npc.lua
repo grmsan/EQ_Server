@@ -82,6 +82,14 @@ function event_say(e)
 		return
 	end
 
+	local npc_class = e.self:GetClass()
+
+	-- Bazaar onboarding guildmasters have dedicated zone scripts.
+	-- Do not stack the generic multiclass dialogue on top of them.
+	if eq.get_zone_id() == 151 and npc_class >= 20 and npc_class <= 35 then
+		return
+	end
+
 	-- Bazaar custom class-add guildmasters (THJ-style): npc class 20..35 maps to player class 1..16.
 	-- Keep this scoped to Bazaar so legacy guildmasters elsewhere remain untouched.
 	if eq.get_zone_id() ~= 151 then
@@ -92,7 +100,6 @@ function event_say(e)
 		return
 	end
 
-	local npc_class = e.self:GetClass()
 	if npc_class < 20 or npc_class > 35 then
 		return
 	end

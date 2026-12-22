@@ -58,10 +58,10 @@ sub send_home {
 sub EVENT_SAY {
     if ($text =~ /hail/i) {
         maybe_assign_task();
-        update_task_activity(0);
+        update_task_activity(1);
 
         if (class_count() >= 3) {
-            update_task_activity(3);
+            update_task_activity(4);
             quest::say("Your trio is " . plugin::GetPrettyClassString($client) . ". If you are ready to leave the Bazaar, tell me [send me home].");
             return;
         }
@@ -77,7 +77,7 @@ sub EVENT_SAY {
 
     if ($text =~ /send me home/i) {
         maybe_assign_task();
-        update_task_activity(3);
+        update_task_activity(4);
 
         if (class_count() < 3) {
             quest::say("Not yet. Walk the Bazaar and speak with the guild masters until your three-class trio is complete.");

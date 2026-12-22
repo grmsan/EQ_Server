@@ -58,9 +58,10 @@ function event_consider_corpse(e)
 end
 -- items: 67704, 72091, 62621, 62622, 62844, 62827, 62828, 62836, 62883, 62876, 47100, 62878, 62879
 
+local bit = require("bit")
 local don = require("dragons_of_norrath")
 
-function event_enter_zone(e)
+local function handle_standard_enter_zone(e)
 	mysterious_voice(e)
 
 	if eq.is_lost_dungeons_of_norrath_enabled() and eq.get_zone_short_name() == "lavastorm" and e.self:GetGMStatus() >= 80 then
@@ -340,9 +341,185 @@ vet_aa = {
 }
 
 
+
+
+local BAZAAR_INTRO_TASK_ID = 600100
+local BAZAAR_INTRO_POPUP_ID = 6280020
+local BAZAAR_STARTER_BAG_ID = 990320
+local BAZAAR_REWARD_BUCKET = "bazaar_intro_completion_rewards"
+
+local BAZAAR_CLASS_REWARDS = {
+	[1] = { 13504, 30574 },
+	[2] = { 9996, 1769 },
+	[4] = { 13591, 30574 },
+	[8] = { 13509, 47353, 17008, 8005 },
+	[16] = { 13527, 1074 },
+	[32] = { 1124, 3328 },
+	[64] = { 1201, 6012 },
+	[128] = { 1124, 13918 },
+	[256] = { 1144, 30572 },
+	[512] = { 1124, 3325 },
+	[1024] = { 13631, 3328 },
+	[2048] = { 13665, 3328 },
+	[4096] = { 13665, 3328 },
+	[8192] = { 13675, 3328 },
+	[16384] = { 1124, 3325 },
+	[32768] = { 1124, 5003 }
+}
+
+local BAZAAR_CLASS_STARTER_SPELLS = {
+	[1] = { 17708 },
+	[2] = { 9985, 15203 },
+	[3] = { 59971 },
+	[4] = { 59971 },
+	[5] = { 59972 },
+	[6] = { 9994, 15237 },
+	[7] = { 17708 },
+	[8] = { 9992, 15703 },
+	[9] = { 17708 },
+	[10] = { 9994, 9983 },
+	[11] = { 15338, 15339 },
+	[12] = { 9988, 15054 },
+	[13] = { 9994, 15313 },
+	[14] = { 15208, 15287 },
+	[15] = { 59971 },
+	[16] = { 59892, 17708 }
+}
+
+local function ensure_bazaar_intro_task(e)
+    if not e.self:IsTaskCompleted(BAZAAR_INTRO_TASK_ID) and not e.self:IsTaskActive(BAZAAR_INTRO_TASK_ID) then
+        e.self:AssignTask(BAZAAR_INTRO_TASK_ID)
+    end
+end
+
+local function send_bazaar_intro_chat(e)
+    if e.self:GetBucket("bazaar_intro_chat_shown") ~= "" then
+        return
+    end
+
+    e.self:Message(MT.Yellow, "Welcome to the server. Use Bazaar and Back for quick travel to the Bazaar hub.")
+    e.self:Message(MT.Yellow, "Speak with the Bazaar Greeter for your onboarding task, then hail guild masters to review and choose up to three classes.")
+    e.self:Message(MT.Yellow, "Your trio defines your offense, defense, and utility. Build something that feels like your character, not just a template.")
+    e.self:SetBucket("bazaar_intro_chat_shown", "1")
+end
+
+local function send_bazaar_intro_popup(e, force_popup)
+    if not force_popup and e.self:GetBucket("bazaar_intro_popup_shown") ~= "" then
+        return
+    end
+
+    eq.popup(
+        "Welcome to the Server",
+        "Welcome to your new adventure.<br><br>"
+        .. "<c \"#00FF00\">First Steps</c><br>"
+        .. "* Use your <c \"#FFFF00\">Bazaar and Back</c> AA whenever you want a fast trip to the Bazaar hub.<br>"
+        .. "* Speak with the <c \"#FFFF00\">Bazaar Greeter</c> to begin your onboarding task if it is not already in your task window.<br>"
+        .. "* Hail a <c \"#FFFF00\">guild master</c> to review a class before choosing it. You must confirm before the class is added.<br><br>"
+        .. "<c \"#00FF00\">Multiclass Basics</c><br>"
+        .. "* Your character can combine up to <c \"#FFFF00\">three classes</c>.<br>"
+        .. "* Each added class expands your spells, abilities, gear access, and alternate advancements.<br>"
+        .. "* Think of your trio as your offense, your defense, and your utility working together.<br><br>"
+        .. "<c \"#00FF00\">Flavor</c><br>"
+        .. "The Bazaar is your crossroads: merchants, trainers, and strange opportunities all pass through it. Build a trio that feels like your own, then step back into the classic world with new tools in hand.<br><br>"
+        .. "<c \"#00FF00\">Reminder</c><br>"
+        .. "A level 5 tutorial for item leveling and the Power Source system can be shown later as a separate popup.",
+        BAZAAR_INTRO_POPUP_ID
+    )
+
+    e.self:SetBucket("bazaar_intro_popup_shown", "1")
+end
+
+local function deliver_bazaar_intro(e, force_popup)
+    if e.self:IsTaskCompleted(BAZAAR_INTRO_TASK_ID) then
+        e.self:DeleteBucket("bazaar_intro_pending")
+        return
+    end
+
+    ensure_bazaar_intro_task(e)
+    send_bazaar_intro_chat(e)
+    send_bazaar_intro_popup(e, force_popup)
+
+    if e.self:IsTaskActive(BAZAAR_INTRO_TASK_ID) then
+        e.self:DeleteBucket("bazaar_intro_pending")
+    end
+end
+
+local function queue_bazaar_intro(e)
+    if e.self:IsTaskCompleted(BAZAAR_INTRO_TASK_ID) then
+        return
+    end
+
+    e.self:SetBucket("bazaar_intro_pending", "1")
+end
+
+local function maybe_deliver_bazaar_intro(e, force_popup)
+    if e.self:GetBucket("bazaar_intro_pending") ~= "" or e.self:GetBucket("bazaar_intro_chat_shown") == "" or e.self:GetBucket("bazaar_intro_popup_shown") == "" then
+        deliver_bazaar_intro(e, force_popup)
+    end
+end
+
+local function maybe_update_bazaar_intro_zone_step(e)
+    if eq.get_zone_id() == 151 and e.self:IsTaskActivityActive(BAZAAR_INTRO_TASK_ID, 0) then
+        e.self:UpdateTaskActivity(BAZAAR_INTRO_TASK_ID, 0, 1)
+    end
+end
+
+local function summon_reward_item_once(e, granted_items, item_id)
+	if granted_items[item_id] then
+		return
+	end
+
+	e.self:SummonFixedItem(item_id)
+	granted_items[item_id] = true
+end
+
+local function grant_bazaar_intro_rewards(e)
+	if e.task_id ~= BAZAAR_INTRO_TASK_ID then
+		return
+	end
+
+	if e.self:GetBucket(BAZAAR_REWARD_BUCKET) ~= "" then
+		return
+	end
+
+	local class_bits = e.self:GetClassesBitmask()
+	local granted_items = {}
+
+	summon_reward_item_once(e, granted_items, BAZAAR_STARTER_BAG_ID)
+
+	for class_mask, item_ids in pairs(BAZAAR_CLASS_REWARDS) do
+		if bit.band(class_bits, class_mask) ~= 0 then
+			for _, item_id in ipairs(item_ids) do
+				summon_reward_item_once(e, granted_items, item_id)
+			end
+		end
+	end
+
+	for class_id, item_ids in pairs(BAZAAR_CLASS_STARTER_SPELLS) do
+		local class_mask = bit.lshift(1, class_id - 1)
+		if bit.band(class_bits, class_mask) ~= 0 then
+			for _, item_id in ipairs(item_ids) do
+				summon_reward_item_once(e, granted_items, item_id)
+			end
+		end
+	end
+
+	e.self:SetBucket(BAZAAR_REWARD_BUCKET, "1")
+	e.self:Message(MT.Yellow, "The Bazaar Greeter outfits you with a starter pack, class gear, and opening spell or tome supplies for your full trio.")
+end
+
 function event_connect(e)
 	grant_veteran_aa(e)
 	don.fix_invalid_faction_state(e.self)
+	queue_bazaar_intro(e)
+	maybe_update_bazaar_intro_zone_step(e)
+	deliver_bazaar_intro(e, false)
+end
+
+function event_enter_zone(e)
+	handle_standard_enter_zone(e)
+	maybe_update_bazaar_intro_zone_step(e)
+	maybe_deliver_bazaar_intro(e, false)
 end
 
 function grant_veteran_aa(e)
@@ -440,6 +617,7 @@ end
 ]]--
 
 function event_level_up(e)
+  maybe_deliver_bazaar_intro(e, false)
   local free_skills =  {0,1,2,3,4,5,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,28,29,30,31,32,33,34,36,37,38,39,41,42,43,44,45,46,47,49,51,52,54,67,70,71,72,73,74,76};
 
   for k,v in ipairs(free_skills) do
@@ -492,5 +670,21 @@ function event_test_buff(e)
 end
 
 function event_task_complete(e)
-  don.on_task_complete(e.self, e.task_id)
+	don.on_task_complete(e.self, e.task_id)
+	grant_bazaar_intro_rewards(e)
+end
+
+
+function event_say(e)
+    maybe_deliver_bazaar_intro(e, true)
+end
+
+
+function event_click_door(e)
+    maybe_deliver_bazaar_intro(e, true)
+end
+
+
+function event_click_object(e)
+    maybe_deliver_bazaar_intro(e, true)
 end

@@ -1787,7 +1787,9 @@ bool Client::HandleBazaarAndBackTeleport(uint32 timer_id, int timer_duration)
 		destination.x,
 		destination.y,
 		destination.z,
-		destination.heading
+		destination.heading,
+		1,
+		ZoneSolicited
 	);
 
 	return true;

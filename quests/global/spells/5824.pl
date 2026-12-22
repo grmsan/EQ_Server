@@ -96,7 +96,12 @@ sub EVENT_SPELL_EFFECT_CLIENT {
             }
         }
 
-        # intro quest
+        # Welcome to Bazaar onboarding
+        if ($client->IsTaskActivityActive(600100, 0)) {
+            $client->UpdateTaskActivity(600100, 0, 1);
+        }
+
+        # Legacy intro quest
         if ($client->IsTaskActivityActive(3, 0)) {
             $client->UpdateTaskActivity(3, 0, 1); #Update 'Travel to Bazaar'
         }

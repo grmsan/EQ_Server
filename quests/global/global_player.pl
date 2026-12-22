@@ -28,18 +28,68 @@ sub schedule_bazaar_intro_task {
     }
 }
 
+sub send_bazaar_intro_chat {
+    if ($client->GetBucket("bazaar_intro_chat_shown")) {
+        return;
+    }
+
+    $client->Message(263, "Welcome to the server. Use Bazaar and Back for quick travel to the Bazaar hub.");
+    $client->Message(263, "Speak with the Bazaar Greeter for your onboarding task, then hail guild masters to review and choose up to three classes.");
+    $client->Message(263, "Your trio defines your offense, defense, and utility. Build something that feels like your character, not just a template.");
+    $client->SetBucket("bazaar_intro_chat_shown", 1);
+}
+
+sub deliver_bazaar_intro {
+    my $force_popup = shift || 0;
+
+    if ($client->IsTaskCompleted(600100)) {
+        $client->DeleteBucket("bazaar_intro_pending");
+        return;
+    }
+
+    ensure_bazaar_intro_task();
+    send_bazaar_intro_chat();
+
+    if ($client->IsTaskActive(600100)) {
+        $client->DeleteBucket("bazaar_intro_pending");
+    }
+
+    if ($force_popup || !$client->GetBucket("bazaar_intro_popup_shown")) {
+        if (plugin::dispatch_popup("welcome", $client)) {
+            $client->SetBucket("bazaar_intro_popup_shown", 1);
+        }
+    }
+}
+
+sub queue_bazaar_intro {
+    if ($client->IsTaskCompleted(600100)) {
+        return;
+    }
+
+    $client->SetBucket("bazaar_intro_pending", 1);
+    schedule_bazaar_intro_task();
+}
+
+sub maybe_deliver_bazaar_intro {
+    my $force_popup = shift || 0;
+
+    if ($client->GetBucket("bazaar_intro_pending") || !$client->GetBucket("bazaar_intro_popup_shown") || !$client->GetBucket("bazaar_intro_chat_shown")) {
+        deliver_bazaar_intro($force_popup);
+    }
+}
+
 sub EVENT_ENTERZONE {
     my $default_size = $client->GetDefaultRaceSize();
     $client->ChangeSize($default_size);
 
-	# plugin::CommonCharacterUpdate($client);
+    # plugin::CommonCharacterUpdate($client);
 
-	if (!plugin::is_eligible_for_zone($client, $zonesn)) {
-		$client->Message(4, "Your vision blurs. You lose conciousness and wake up in a familiar place.");
-		$client->MovePC(151, 185, -835, 4, 390); # Bazaar Safe Location.
+    if (!plugin::is_eligible_for_zone($client, $zonesn)) {
+        $client->Message(4, "Your vision blurs. You lose conciousness and wake up in a familiar place.");
+        $client->MovePC(151, 185, -835, 4, 390); # Bazaar Safe Location.
     }
 
-    schedule_bazaar_intro_task();
+    queue_bazaar_intro();
 
     my $entity_list = plugin::val('$entity_list');
     my @npcs = $entity_list->GetNPCList();
@@ -111,11 +161,9 @@ sub EVENT_CONNECT {
 
     if (!$client->GetBucket("First-Login")) {
         $client->SetBucket("First-Login", 1);
-		$client->SummonItem(18471); #A Faded Writ
+        $client->SummonItem(18471); #A Faded Writ
         $client->Message(263, "You find a small note in your pocket.");
-		$client->SetBucket('FirstLogin', 1);
-
-        schedule_bazaar_intro_task();
+        $client->SetBucket('FirstLogin', 1);
 
         my $name = $client->GetCleanName();
         my $full_class_name = plugin::GetPrettyClassString($client);
@@ -125,15 +173,14 @@ sub EVENT_CONNECT {
     }
 
     if (plugin::MultiClassingEnabled()) {
-        schedule_bazaar_intro_task();
-
-        plugin::dispatch_popup("welcome");
+        queue_bazaar_intro();
+        deliver_bazaar_intro();
     }
 
     if (!plugin::is_eligible_for_zone($client, $zonesn)) {
-		$client->Message(4, "Your vision blurs. You lose conciousness and wake up in a familiar place.");
-		$client->MovePC(151, 185, -835, 4, 390); # Bazaar Safe Location.
-	}
+        $client->Message(4, "Your vision blurs. You lose conciousness and wake up in a familiar place.");
+        $client->MovePC(151, 185, -835, 4, 390); # Bazaar Safe Location.
+    }
 }
 
 sub EVENT_DISCONNECT {
@@ -144,7 +191,7 @@ sub EVENT_DISCONNECT {
 sub EVENT_TIMER {
     if ($timer eq "bazaar_intro_task") {
         quest::stoptimer("bazaar_intro_task");
-        ensure_bazaar_intro_task();
+        deliver_bazaar_intro();
         return;
     }
 }
@@ -193,11 +240,16 @@ sub EVENT_LEVEL_UP {
 }
 
 sub EVENT_CLICKDOOR {
+    maybe_deliver_bazaar_intro(1);
 	my $target_zone = plugin::get_target_door_zone($zonesn, $doorid, $version);
 
     if (!plugin::is_eligible_for_zone($client, $target_zone, 1)) {
 		return 1;
     }
+}
+
+sub EVENT_CLICK_OBJECT {
+    maybe_deliver_bazaar_intro(1);
 }
 
 sub EVENT_WARP {
@@ -557,6 +609,8 @@ sub EVENT_CAST_BEGIN {
 }
 
 sub EVENT_SAY {
+    maybe_deliver_bazaar_intro(1);
+
     if ($client->GetGM()) {
         if ($text=~/#awardtitle\s*(.*)/i) {
             $client->Message(13, "Disregard the command not recognized error.");

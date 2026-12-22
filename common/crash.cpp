@@ -21,6 +21,10 @@
 
 void SendCrashReport(const std::string &crash_report)
 {
+#ifdef EQEMU_DEV_LOOPBACK
+	// Even startup failures before database rules load must stay local.
+	return;
+#endif
 	// can configure multiple endpoints if need be
 	std::vector<std::string> endpoints = {
 		"https://spire.eqemu.dev/api/v1/analytics/server-crash-report",

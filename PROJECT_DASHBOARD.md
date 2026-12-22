@@ -2,6 +2,14 @@
 
 # EQ Server Project Dashboard
 
+**Returning to the project?** Start with [FOUND-01 and the environment plan](FOUNDATION.md) before updating EQEmu or launching Spire.
+
+**FOUND-01G/H** — [Local development server and launch instructions](DEV_SERVER.md). The dedicated database, loopback build, profile selector and Bazaar boot passed infrastructure checks. In-game verification and 28 missing faction IDs remain open.
+
+**FOUND-01I** — [Dedicated RoF2 client](DEV_SERVER.md#dedicated-rof2-client-found-01i) staged and launched through the development manager. Native local credential validation and custom DLL loading passed. Interactive login and gameplay verification remain open.
+
+See the [recovery snapshot](FOUNDATION.md#recovery-snapshot-20261221-232413) and [database migration guide](utils/sql/README.md) before moving source trees or applying SQL.
+
 **Your single entry point for picking up where you left off.**
 
 > This dashboard consolidates all TODO items, progress tracking, and implementation plans across the project. Each section links to detailed trackers for deep-dive work.

@@ -14,12 +14,13 @@ import shlex
 import re
 import tempfile
 import mysql.connector
+import argparse
 
 class ServerManagerApp(tk.Tk):
     def __init__(self):
         super().__init__()
 
-        self.title("EQEmu Server Manager")
+        self.title("EQEmu Server Manager - Existing / Production")
         self.geometry("1100x850")
         # Keep 1440px-wide portrait monitors in the stacked layout.
         self.portrait_breakpoint = 1500
@@ -3471,10 +3472,7 @@ class ServerManagerApp(tk.Tk):
         s = line.lower()
         lock_patterns = [
             "fatal error lnk1168",
-            "cannot open",
             "for writing",
-            "pdb",
-            "idb",
             "mspdbsrv",
             "c2471",
             "lnk1318",
@@ -3483,20 +3481,6 @@ class ServerManagerApp(tk.Tk):
             "being used by another process",
         ]
         return any(p in s for p in lock_patterns)
-
-    def _kill_process_images(self, image_names):
-        if os.name != "nt":
-            return
-        for image in image_names:
-            try:
-                subprocess.run(
-                    ["taskkill", "/F", "/IM", image],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    check=False
-                )
-            except Exception:
-                pass
 
     def _run_streamed_command(self, cmd, cwd=None):
         proc = subprocess.Popen(
@@ -3535,48 +3519,14 @@ class ServerManagerApp(tk.Tk):
     def _build_cmake_target_once(self, build_target):
         return self._run_streamed_command(self._make_cmake_build_cmd(build_target))
 
-    def _attempt_lock_recovery(self):
-        self.log("Build lock recovery: stopping all server processes (managed + external)...")
-        self._kill_all_server_processes(include_external=True)
-        # Also clear common Windows lock holders for PDB/EXE writes.
-        self.log("Build lock recovery: stopping compiler/linker lock holders...")
-        self._kill_process_images([
-            "zone.exe",
-            "world.exe",
-            "eqlaunch.exe",
-            "loginserver.exe",
-            "ucs.exe",
-            "queryserv.exe",
-            "shared_memory.exe",
-            "mspdbsrv.exe",
-        ])
-        time.sleep(2)
-
     def run_build(self):
         self.ui_call(self._set_build_controls_enabled, False)
         build_target = (self.build_target_var.get() or "all").strip()
         self.ui_call(self._set_build_status, f"Building ({build_target})...")
 
-        # Automatically stop all server processes to release file locks
-        self.log("Pre-build maintenance: Stopping all server processes...")
-        self._kill_all_server_processes(include_external=False)
+        self.log("Pre-build maintenance: Stopping managed server processes...")
+        self._kill_all_server_processes()
         time.sleep(2)
-
-        # Automatically clean up corrupted PDBs before buildup to prevent LNK1318/C2471 errors
-        if os.name == 'nt':
-            self.log("Pre-build maintenance: Checking for corrupted PDB files...")
-            pdb_patterns = [
-                "build/**/*.pdb",
-                "build/**/*.idb"
-            ]
-            for pattern in pdb_patterns:
-                for pdb_file in glob.glob(os.path.join(os.getcwd(), pattern), recursive=True):
-                    try:
-                        # Attempting to delete PDBs. If they are locked by a running server,
-                        # this will fail safely, but it clears the 'Unexpected PDB error' corruption.
-                        os.remove(pdb_file)
-                    except Exception:
-                        pass
 
         try:
             if not os.path.exists(self.build_dir):
@@ -3597,14 +3547,14 @@ class ServerManagerApp(tk.Tk):
             if build_rc != 0:
                 lock_related = any(self._is_lock_related_build_line(line) for line in build_lines)
                 if os.name == "nt" and lock_related:
-                    self.log("Build failed with lock-related errors (PDB/EXE). Retrying once after recovery...")
-                    self._attempt_lock_recovery()
-                    self.log("Retrying CMake Build...")
-                    build_rc_retry, _ = self._build_cmake_target_once(build_target)
-                    if build_rc_retry != 0:
-                        self.log("Build Failed after lock recovery retry.")
-                        self.ui_call(self._set_build_status, "Build Failed")
-                        return
+                    self.log(
+                        "Possible file lock or debug database error. Automatic recovery was skipped to protect "
+                        "external processes and existing PDB/IDB files. Close the process using "
+                        "the EXE/PDB/IDB named in the build error (check Task Manager), or remove "
+                        "only the specifically named corrupted PDB/IDB, then retry."
+                    )
+                    self.ui_call(self._set_build_status, "Build Failed (File Lock)")
+                    return
                 else:
                     self.log("Build Failed.")
                     self.ui_call(self._set_build_status, "Build Failed")
@@ -3614,12 +3564,6 @@ class ServerManagerApp(tk.Tk):
                 self.log("Build Successful.")
                 self.ui_call(self._set_build_status, "Build Complete")
                 self.bin_dir = self.find_bin_dir()
-            else:
-                # Success through retry path
-                self.log("Build Successful (after lock recovery retry).")
-                self.ui_call(self._set_build_status, "Build Complete")
-                self.bin_dir = self.find_bin_dir()
-
         except Exception as e:
             self.log(f"Build Error: {e}")
             self.ui_call(self._set_build_status, "Error")
@@ -3753,19 +3697,15 @@ class ServerManagerApp(tk.Tk):
                     text=True,
                     check=False,
                 )
+                if result.returncode != 0:
+                    return None
                 return exe_name.lower() in (result.stdout or "").lower()
             result = subprocess.run(["pgrep", "-f", exe_name], capture_output=True, text=True, check=False)
+            if result.returncode not in (0, 1):
+                return None
             return result.returncode == 0 and bool((result.stdout or "").strip())
         except Exception:
-            return False
-
-    def _taskkill_image(self, exe_name, force=False):
-        if sys.platform != "win32":
-            return
-        cmd = ["taskkill", "/IM", exe_name]
-        if force:
-            cmd.insert(1, "/F")
-        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+            return None
 
     def _stop_managed_process(self, name):
         if name not in self.processes:
@@ -3796,6 +3736,16 @@ class ServerManagerApp(tk.Tk):
 
         if not os.path.exists(exe_path):
             self.log(f"Executable not found: {exe_path}")
+            return
+
+        external_state = self._is_process_running_system(name)
+        if external_state is not False:
+            self._set_external_state(name, True)
+            self.ui_call(self.update_ui_state, name, True, True)
+            if external_state is None:
+                self.log(f"Not starting {name}: external process state could not be verified.")
+            else:
+                self.log(f"Not starting {name}: a matching executable is already running outside this manager.")
             return
 
         try:
@@ -3835,6 +3785,16 @@ class ServerManagerApp(tk.Tk):
 
         if not os.path.exists(exe_path):
             self.log(f"Executable not found: {exe_path}")
+            return
+
+        external_state = self._is_process_running_system(name)
+        if external_state is not False:
+            self._set_external_state(name, True)
+            self.update_ui_state(name, True, external=True)
+            if external_state is None:
+                self.log(f"Not starting {name}: external process state could not be verified.")
+            else:
+                self.log(f"Not starting {name}: a matching executable is already running outside this manager.")
             return
 
         try:
@@ -3882,20 +3842,11 @@ class ServerManagerApp(tk.Tk):
             self.update_ui_state(name, False)
             return
 
-        # If not managed but currently running, offer to stop external instance.
+        # External processes may belong to another server profile. Never stop them by image name.
         if self._is_process_running_system(name):
-            exe_name = self._get_exe_name(name)
-            if messagebox.askyesno("Stop External Process", f"{exe_name} appears to be running outside this manager.\nStop it now?"):
-                self._taskkill_image(exe_name, force=False)
-                time.sleep(0.2)
-                if self._is_process_running_system(name):
-                    self._taskkill_image(exe_name, force=True)
-                self.log(f"Stopped external {name}.")
-                self._set_external_state(name, False)
-                self.update_ui_state(name, False, external=False)
-            else:
-                self._set_external_state(name, True)
-                self.update_ui_state(name, True, external=True)
+            self._set_external_state(name, True)
+            self.update_ui_state(name, True, external=True)
+            self.log(f"Left external {name} running; only manager-owned PIDs can be stopped here.")
 
     def stop_all_processes(self):
         self.log("Stopping all managed processes...")
@@ -3903,18 +3854,12 @@ class ServerManagerApp(tk.Tk):
             self.stop_process(name)
 
     def force_kill_all(self):
-        if messagebox.askyesno("Force Kill", "This will forcefully terminate all server processes (taskkill). Continue?"):
-            include_external = messagebox.askyesno(
-                "Include External Instances?",
-                "Also kill matching server processes not started by this manager?\n\n"
-                "Yes = kill all by image name.\n"
-                "No = kill only managed PIDs."
-            )
-            self._kill_all_server_processes(include_external=include_external)
+        if messagebox.askyesno("Force Kill", "This will forcefully terminate only server processes started by this manager. Continue?"):
+            self._kill_all_server_processes()
 
-    def _kill_all_server_processes(self, include_external=True):
-        """Kill all server processes without confirmation"""
-        self.log("Force killing all server processes...")
+    def _kill_all_server_processes(self):
+        """Forcefully stop only the PIDs launched by this manager."""
+        self.log("Force killing manager-owned server processes...")
 
         # 1) Kill managed processes by PID first (safest scope).
         for name, proc in list(self.processes.items()):
@@ -3923,15 +3868,6 @@ class ServerManagerApp(tk.Tk):
                     proc.kill()
             except Exception:
                 pass
-
-        # 2) Optionally kill external instances by image name.
-        if include_external and sys.platform == "win32":
-            targets = ["loginserver.exe", "world.exe", "ucs.exe", "queryserv.exe", "eqlaunch.exe", "zone.exe", "shared_memory.exe"]
-            for target in targets:
-                try:
-                    subprocess.run(["taskkill", "/F", "/IM", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                except Exception:
-                    pass
 
         # Clear internal state
         self.processes.clear()
@@ -3965,7 +3901,7 @@ class ServerManagerApp(tk.Tk):
         if is_running and external:
             widgets["status_lbl"].config(text="Running (External)", foreground="orange")
             widgets["start_btn"].config(state="disabled")
-            widgets["stop_btn"].config(state="normal")
+            widgets["stop_btn"].config(state="disabled")
             if "card" in widgets:
                 widgets["card"].config(style="ProcessExternal.TFrame")
         elif is_running:
@@ -4017,7 +3953,66 @@ class ServerManagerApp(tk.Tk):
         else:
             self.destroy()
 
-if __name__ == "__main__":
-    app = ServerManagerApp()
-    app.protocol("WM_DELETE_WINDOW", app.on_closing)
+def select_manager_profile():
+    """Require an explicit choice before constructing either manager."""
+    selector = tk.Tk()
+    selector.title("Choose EQEmu Server Profile")
+    selector.resizable(False, False)
+    selected_profile = {"value": None}
+
+    frame = ttk.Frame(selector, padding=16)
+    frame.pack(fill="both", expand=True)
+    ttk.Label(frame, text="Choose a server profile", font=("Segoe UI", 12, "bold")).pack(anchor="w")
+    ttk.Label(
+        frame,
+        text="The manager opens only the profile you select. Close this window to cancel.",
+        wraplength=390,
+    ).pack(anchor="w", pady=(4, 12))
+
+    def choose(profile):
+        selected_profile["value"] = profile
+        selector.destroy()
+
+    ttk.Button(
+        frame,
+        text="Existing / Production Setup",
+        command=lambda: choose("existing"),
+    ).pack(fill="x", pady=(0, 6))
+    ttk.Button(
+        frame,
+        text="Development Setup (D:\\EQ\\dev\\server)",
+        command=lambda: choose("dev"),
+    ).pack(fill="x")
+    selector.protocol("WM_DELETE_WINDOW", selector.destroy)
+    selector.mainloop()
+    return selected_profile["value"]
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="EQEmu server manager")
+    parser.add_argument("--profile", choices=("existing", "dev"), help="select a profile explicitly")
+    args = parser.parse_args(argv)
+    profile = args.profile or select_manager_profile()
+    if profile is None:
+        return 0
+
+    if profile == "dev":
+        try:
+            from dev_server_manager import DevServerManagerApp
+        except Exception as exc:
+            print(f"Dev profile unavailable: {exc}", file=sys.stderr)
+            return 2
+        app = DevServerManagerApp()
+    elif profile == "existing":
+        # The existing manager resolves settings, binaries and config from cwd.
+        os.chdir(os.path.dirname(os.path.abspath(__file__)))
+        app = ServerManagerApp()
+        app.protocol("WM_DELETE_WINDOW", app.on_closing)
+    else:
+        return 2
     app.mainloop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

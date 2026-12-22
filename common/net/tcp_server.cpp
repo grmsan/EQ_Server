@@ -1,4 +1,5 @@
 #include "tcp_server.h"
+#include <stdexcept>
 #include "../event/event_loop.h"
 
 void on_close_tcp_server_handle(uv_handle_t* handle) {
@@ -38,17 +39,27 @@ void EQ::Net::TCPServer::Listen(const std::string &addr, int port, bool ipv6, st
 	uv_tcp_init(loop, m_socket);
 
 	sockaddr_storage iaddr;
+#ifdef EQEMU_DEV_LOOPBACK
+	const char *bind_address = ipv6 ? "::1" : "127.0.0.1";
+#else
+	const char *bind_address = addr.c_str();
+#endif
 	if (ipv6) {
-		uv_ip6_addr(addr.c_str(), port, (sockaddr_in6*)&iaddr);
+		uv_ip6_addr(bind_address, port, (sockaddr_in6*)&iaddr);
 	}
 	else {
-		uv_ip4_addr(addr.c_str(), port, (sockaddr_in*)&iaddr);
+		uv_ip4_addr(bind_address, port, (sockaddr_in*)&iaddr);
 	}
 
-	uv_tcp_bind(m_socket, (sockaddr*)&iaddr, 0);
+	[[maybe_unused]] int bind_result = uv_tcp_bind(m_socket, (sockaddr*)&iaddr, 0);
+#ifdef EQEMU_DEV_LOOPBACK
+	if (bind_result < 0) {
+		throw std::runtime_error(uv_strerror(bind_result));
+	}
+#endif
 	m_socket->data = this;
 
-	uv_listen((uv_stream_t*)m_socket, 128, [](uv_stream_t* server, int status) {
+	[[maybe_unused]] int listen_result = uv_listen((uv_stream_t*)m_socket, 128, [](uv_stream_t* server, int status) {
 		if (status < 0) {
 			return;
 		}
@@ -66,6 +77,11 @@ void EQ::Net::TCPServer::Listen(const std::string &addr, int port, bool ipv6, st
 		EQ::Net::TCPServer *s = (EQ::Net::TCPServer*)server->data;
 		s->AddClient(client);
 	});
+#ifdef EQEMU_DEV_LOOPBACK
+	if (listen_result < 0) {
+		throw std::runtime_error(uv_strerror(listen_result));
+	}
+#endif
 }
 
 void EQ::Net::TCPServer::Close()

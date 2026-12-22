@@ -40,7 +40,14 @@ struct EncryptionResult {
 	std::string mode_name;
 };
 
-static EncryptionResult EncryptPasswordFromContext(LoginAccountContext c, int mode = EncryptionModeSCrypt)
+// The isolated profile requires security.mode 13 for both CLI and client logins.
+#ifdef EQEMU_DEV_LOOPBACK
+constexpr int DefaultLoginPasswordMode = EncryptionModeArgon2;
+#else
+constexpr int DefaultLoginPasswordMode = EncryptionModeSCrypt;
+#endif
+
+static EncryptionResult EncryptPasswordFromContext(LoginAccountContext c, int mode = DefaultLoginPasswordMode)
 {
 	if (mode == 0) {
 		LogError("Encryption mode not set!");

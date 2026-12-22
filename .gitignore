@@ -93,3 +93,4 @@ __pycache__/
 extras/eq-core-dll-main/msbuild_output.log
 /.tokensave
 .tokensave/
+/.foundation_backups/

@@ -144,7 +144,11 @@ void start_web_server()
 	);
 
 	LoginserverWebserver::RegisterRoutes(api);
+#ifdef EQEMU_DEV_LOOPBACK
+	api.listen("127.0.0.1", web_api_port);
+#else
 	api.listen("0.0.0.0", web_api_port);
+#endif
 }
 
 int main(int argc, char **argv)

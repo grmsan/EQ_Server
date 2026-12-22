@@ -330,7 +330,10 @@ int main(int argc, char **argv)
 		}
 	);
 
+#ifndef EQEMU_DEV_LOOPBACK
+	// The normal configuration diagnostics contact external IP lookup services.
 	WorldBoot::CheckForPossibleConfigurationIssues();
+#endif
 
 	EQStreamManagerInterfaceOptions opts(9000, false, false);
 	opts.reliable_stream_options.resend_delay_ms     = RuleI(Network, ResendDelayBaseMS);

@@ -85,6 +85,8 @@ void WorldServer::ProcessMessage(uint16 opcode, EQ::Net::Packet &p)
 		break;
 	}
 	case ServerOP_PlayerEvent: {
+		// A cloned database can still contain real Discord destinations.
+#ifndef EQEMU_DEV_LOOPBACK
 		auto n = PlayerEvent::PlayerEventContainer{};
 		auto s = (ServerSendPlayerEvent_Struct*) pack->pBuffer;
 		EQ::Util::MemoryStreamReader ss(s->cereal_data, s->cereal_size);
@@ -92,16 +94,19 @@ void WorldServer::ProcessMessage(uint16 opcode, EQ::Net::Packet &p)
 		archive(n);
 
 		DiscordManager::Instance()->QueuePlayerEventMessage(n);
+#endif
 
 		break;
 	}
 	case ServerOP_DiscordWebhookMessage: {
+#ifndef EQEMU_DEV_LOOPBACK
 		auto *q = (DiscordWebhookMessage_Struct *) p.Data();
 
 		DiscordManager::Instance()->QueueWebhookMessage(
 			q->webhook_id,
 			q->message
 		);
+#endif
 
 		break;
 	}

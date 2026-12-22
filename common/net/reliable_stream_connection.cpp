@@ -1,4 +1,5 @@
 #include "reliable_stream_connection.h"
+#include <stdexcept>
 #include "../event/event_loop.h"
 #include "../data_verification.h"
 #include "crc32.h"
@@ -54,8 +55,16 @@ void EQ::Net::ReliableStreamConnectionManager::Attach(uv_loop_t *loop)
 		uv_udp_init(loop, &m_socket);
 		m_socket.data = this;
 		struct sockaddr_in recv_addr;
+#ifdef EQEMU_DEV_LOOPBACK
+		uv_ip4_addr("127.0.0.1", m_options.port, &recv_addr);
+		int rc = uv_udp_bind(&m_socket, (const struct sockaddr *)&recv_addr, 0);
+		if (rc < 0) {
+			throw std::runtime_error(uv_strerror(rc));
+		}
+#else
 		uv_ip4_addr("0.0.0.0", m_options.port, &recv_addr);
 		int rc = uv_udp_bind(&m_socket, (const struct sockaddr *)&recv_addr, UV_UDP_REUSEADDR);
+#endif
 
 		rc = uv_udp_recv_start(
 			&m_socket,
